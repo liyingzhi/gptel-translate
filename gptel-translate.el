@@ -843,6 +843,7 @@ This command is only available in `gptel-translate-result-mode'."
     (define-key map (kbd "p") #'gptel-translate-previous-paragraph)
     (define-key map (kbd "g") #'gptel-translate-retranslate)
     (define-key map (kbd "C-g") #'gptel-translate-abort)
+    (define-key map (kbd "w") #'gptel-translate-copy-translation)
     map)
   "Keymap for `gptel-translate-result-mode'.")
 
@@ -916,6 +917,31 @@ Puts point at the start of the original text."
   (interactive)
   (message "Translate abort start.")
   (call-interactively #'gptel-abort))
+
+(defun gptel-translate-copy-translation ()
+  "Copy the translation paragraph at point to the kill ring.
+
+In the result buffer, place point anywhere on a translation block
+and this command copies its text for pasting elsewhere.
+
+If point is not on a translation block, signal an error."
+  (interactive)
+  (let ((pos (point)))
+    (unless (get-text-property pos 'gptel-translate-translation-block)
+      (user-error "Not on a translation block"))
+    (let ((beg (or (previous-single-property-change pos 'gptel-translate-translation-block)
+                   (point-min)))
+          (end (or (next-single-property-change pos 'gptel-translate-translation-block)
+                   (point-max))))
+      ;; `previous-single-property-change' returns the position where the
+      ;; property *ends* (i.e. the start of the region), but we need the
+      ;; actual start of the property region.  Adjust.
+      (when (and beg (not (get-text-property beg 'gptel-translate-translation-block)))
+        (setq beg (next-single-property-change beg 'gptel-translate-translation-block)))
+      (let ((text (buffer-substring-no-properties beg end)))
+        (kill-new text)
+        (message "Copied translation: %s..."
+                 (string-trim (substring text 0 (min 80 (length text)))))))))
 
 ;;;###autoload
 (define-derived-mode gptel-translate-result-mode special-mode "GPTel-Translate"
