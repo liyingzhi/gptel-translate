@@ -217,7 +217,11 @@ If nil, the scope is the entire buffer.  See `gptel-translate--scope-beg'.")
 Group 1 is the paragraph number.")
 
 (defun gptel-translate--stream-init ()
-  "Initialize stream parser state for N paragraphs."
+  "Initialize stream parser state for N paragraphs.
+
+:index starts at 0 (batch-local, 0-based paragraph index).
+When no markers have been seen yet, current-idx 0 means the
+next marker will introduce paragraph 0."
   (setq gptel-translate--stream-state
         (list :buffer "" :pos 0 :index -1)))
 
@@ -248,7 +252,9 @@ the result buffer as the stream arrives."
         (while (string-match marker-re buf-str pos)
           (let* ((end-of-marker (match-end 0))
                  (before-marker (substring buf-str pos (match-beginning 0))))
-            ;; First, flush the previous paragraph's text (before this marker)
+            ;; First, flush the previous paragraph's text (before this marker).
+            ;; current-idx is the index of the paragraph whose translation was
+            ;; started by the /previous/ marker (or 0 if no previous marker).
             (when (and (>= current-idx 0) (< current-idx (length orig-paras))
                        (not (string-blank-p before-marker)))
               (let* ((orig-para (nth current-idx orig-paras))
@@ -257,8 +263,10 @@ the result buffer as the stream arrives."
                      (level (get-text-property 0 :subtree-level orig-text)))
                 (gptel-translate--insert-translate
                  result-buf (cons orig-buffer (cdr orig-para))
-                 (string-trim before-marker) headingp level)))
-            ;; If this paragraph's orig text hasn't been inserted yet, do it now
+                 (string-trim before-marker) headingp level)
+                ;; Advance the global progress counter — one more paragraph done
+                (cl-incf gptel-translate-progress)))
+            ;; Advance to the paragraph that this marker introduces
             (incf current-idx)
             (when (< current-idx (length orig-paras))
               (let* ((orig-para (nth current-idx orig-paras))
@@ -267,8 +275,7 @@ the result buffer as the stream arrives."
                 (gptel-translate--insert-orig result-buf orig orig-text)))
             (setq pos end-of-marker)))
         (setf (plist-get state :pos) pos)
-        (setf (plist-get state :index) current-idx)
-        (setq gptel-translate-progress current-idx)))))
+        (setf (plist-get state :index) current-idx)))))
 
 (defun gptel-translate--stream-flush (orig-buffer orig-paras result-buf)
   "Finalize the streaming state: insert the last pending translation.
@@ -284,18 +291,25 @@ the last marker belongs to the last detected paragraph."
            (buf-str (plist-get state :buffer))
            (pos (plist-get state :pos))
            (current-idx (plist-get state :index)))
-      ;; Insert any remaining text after the last marker
-      (when (and (< pos (length buf-str))
-                 (> (length (substring buf-str pos)) 0))
-        (let ((remaining (substring buf-str pos)))
-          (when (not (string-blank-p remaining))
-            (let* ((orig-para (nth current-idx orig-paras))
-                   (orig-text (car orig-para))
-                   (headingp (get-text-property 0 :headingp orig-text))
-                   (level (get-text-property 0 :subtree-level orig-text)))
-              (gptel-translate--insert-translate
-               result-buf (cons orig-buffer (cdr orig-para))
-               (string-trim remaining) headingp level))))))))
+      ;; Insert any remaining text after the last marker.
+      ;; current-idx is the batch-local index of the last paragraph whose
+      ;; translation was started but whose translation text hasn't been
+      ;; fully flushed yet (because there was no trailing marker).
+      (when (and (>= current-idx 0) (< current-idx (length orig-paras)))
+        (let* ((orig-para (nth current-idx orig-paras))
+               (orig-text (car orig-para))
+               (headingp (get-text-property 0 :headingp orig-text))
+               (level (get-text-property 0 :subtree-level orig-text))
+               (remaining (if (< pos (length buf-str))
+                              (substring buf-str pos)
+                            ""))
+               (translation (if (string-blank-p remaining)
+                                "<MISSING>"
+                              (string-trim remaining))))
+          (gptel-translate--insert-translate
+           result-buf (cons orig-buffer (cdr orig-para))
+           translation headingp level)
+          (cl-incf gptel-translate-progress))))))
 
 (defun gptel-translate--format-status ()
   "Return propertized status string for header-line."
@@ -606,6 +620,7 @@ TOTAL is the total number of paragraphs being translated."
                       (let* ((merge-pair (nth merge-idx merge-batches))
                              (merged-text (car merge-pair))
                              (orig-paras (cdr merge-pair)))
+                        (gptel-translate--stream-init)
                         (gptel-request (templatel-render-string gptel-translate-user-prompt
                                                                 `(("to" . ,gptel-translate-target-language)
                                                                   ("input" . ,merged-text)))
