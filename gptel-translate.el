@@ -879,10 +879,11 @@ Puts point at the start of the original text."
       (while (and pos (not (get-text-property pos 'gptel-translate-translation-block)))
         (setq pos (funcall fn pos 'face)))
       (when pos
-        (goto-char pos)
-        (recenter)
-        (when gptel-translate-followp
-          (gptel-translate-source-buffer-jump))))))
+        (prog1
+            (goto-char pos)
+          (recenter)
+          (when gptel-translate-followp
+            (gptel-translate-source-buffer-jump)))))))
 
 (defun gptel-translate-next-paragraph ()
   "Move to the next original paragraph in the result buffer."
