@@ -105,6 +105,21 @@ If nil, stay at the current position in the buffer."
   :type 'boolean
   :group 'gptel-translate)
 
+(defcustom gptel-translate-buffer-window-config
+  '((display-buffer-reuse-window display-buffer-pop-up-window)
+    (body-function . select-window))
+  "How to display the translation result buffer.
+
+This is a display action as passed to `display-buffer'.
+
+The default selects the translation window so you can immediately browse
+results. Set to nil to use Emacs default display behavior (same as not
+specifying any action).
+
+For per-buffer or per-major-mode overrides, see `display-buffer-alist'."
+  :type display-buffer--action-custom-type
+  :group 'gptel-translate)
+
 ;;; Faces
 (defface gptel-translate-header-desc-face '((t :inherit font-lock-variable-name-face))
   "Used in the buffer's `header-line-format' for description."
@@ -676,7 +691,7 @@ Optional SCOPE-BEG and SCOPE-END delimit the translation scope."
          (orig-buffer (current-buffer))
          (result-buf (gptel-translate--make-result-buffer
                       orig-name orig-buffer paragraphs suffix)))
-    (display-buffer result-buf)
+    (display-buffer result-buf gptel-translate-buffer-window-config)
     (with-current-buffer result-buf
       (setq gptel-translate--backend-name (gptel-backend-name gptel-backend))
       (setq gptel-translate--model-name (gptel--model-name gptel-model))
