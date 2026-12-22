@@ -86,7 +86,7 @@ Only elements of type headline are extracted; non-headline elements are skipped.
                          (skip-chars-forward "\n")
                          (let (paras)
                            (while (< (point) body-end)
-                             (skip-chars-forward "[:blank:\n\r]" body-end)
+                             (skip-chars-forward "[[:blank:]\n\r]" body-end)
                              (let* ((elem (org-element-at-point))
                                     (elem-type (car elem))
                                     (elem-end (org-element-property :end elem)))
@@ -120,6 +120,8 @@ Each STRING carries the following text properties for subtree context:
 - `:subtree-level` (integer): the heading level (1-based) of the owning subtree.
 
 BEG and END specify the region to collect from (default: entire buffer).
+When the region starts outside a headline, its exact text is collected
+instead of expanding the selection to a whole subtree.
 
 Return a list of (STRING . POS) cons cells where:
 - STRING is the text of a heading line or a single body paragraph
@@ -127,39 +129,45 @@ Return a list of (STRING . POS) cons cells where:
 - POS is the buffer position of the item's start.
 
 All items are in document order (top-to-bottom, depth-first for subtree)."
-  (let ((beg (or beg (point-min)))
-        (end (or end (point-max))))
-    (let* ((trees (gptel-translate--collect-org-subtrees beg end))
-           (items))
-      ;; Flatten tree structure into items, carrying subtree metadata
-      (cl-labels
-          ((flatten-tree
-             (tree)
-             (when tree
-               (let ((heading (plist-get tree :heading))
-                     (body    (plist-get tree :body))       ; list of (STRING . POS)
-                     (pos     (plist-get tree :pos))
-                     (level   (plist-get tree :level))
-                     (children (plist-get tree :children))) ; list of trees
-                 ;; Annotate a STRING with subtree-level and subtree-id text properties
-                 (cl-labels
-                     ((annotate (str &optional headingp)
-                        (let ((len (length str)))
-                          (put-text-property 0 len :headingp headingp str)
-                          (put-text-property 0 len :subtree-level level str))
-                        str))
-                   ;; Add heading as an item with subtree metadata
-                   (when heading
-                     (push (cons (annotate heading t) pos) items))
-                   ;; Add each body paragraph as an item with subtree metadata
-                   (dolist (para body)
-                     (push (cons (annotate (car para)) (cdr para)) items)))
-                 ;; Process children recursively (subtree mode)
-                 (dolist (child children)
-                   (flatten-tree child))))))
-        (dolist (tree trees)
-          (flatten-tree tree)))
-      (nreverse items))))
+  (let ((regionp (and beg end)))
+    (if (and regionp
+             (save-excursion
+               (goto-char beg)
+               (not (org-at-heading-p))))
+        (gptel-translate--collect-paragraphs beg end)
+      (let ((beg (or beg (point-min)))
+            (end (or end (point-max))))
+        (let* ((trees (gptel-translate--collect-org-subtrees beg end))
+               (items))
+          ;; Flatten tree structure into items, carrying subtree metadata
+          (cl-labels
+              ((flatten-tree
+                 (tree)
+                 (when tree
+                   (let ((heading (plist-get tree :heading))
+                         (body    (plist-get tree :body))       ; list of (STRING . POS)
+                         (pos     (plist-get tree :pos))
+                         (level   (plist-get tree :level))
+                         (children (plist-get tree :children))) ; list of trees
+                     ;; Annotate a STRING with subtree-level and subtree-id text properties
+                     (cl-labels
+                         ((annotate (str &optional headingp)
+                            (let ((len (length str)))
+                              (put-text-property 0 len :headingp headingp str)
+                              (put-text-property 0 len :subtree-level level str))
+                            str))
+                       ;; Add heading as an item with subtree metadata
+                       (when heading
+                         (push (cons (annotate heading t) pos) items))
+                       ;; Add each body paragraph as an item with subtree metadata
+                       (dolist (para body)
+                         (push (cons (annotate (car para)) (cdr para)) items)))
+                     ;; Process children recursively (subtree mode)
+                     (dolist (child children)
+                       (flatten-tree child))))))
+            (dolist (tree trees)
+              (flatten-tree tree)))
+          (nreverse items))))))
 
 (defun gptel-translate--merge-org-items (items max-chars)
   "Merge ITEMS into batches preserving Org subtree structure.
